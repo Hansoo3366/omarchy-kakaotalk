@@ -1,0 +1,130 @@
+--- a/Dock.qml
++++ b/Dock.qml
+@@ -3,6 +3,7 @@
+ import Quickshell.Hyprland
+ import Quickshell.Io
+ import qs.Commons
++import qs.services
+ import "DockModel.js" as DockModel
+ 
+ // An app dock: pinned apps, running apps, and a grid of every app. A floating
+@@ -16,9 +17,35 @@
+   property var shell: null
+   property var manifest: null
+ 
+-  readonly property var appLibrary: shell ? shell.appLibrary : null
+-  readonly property var dockConfig: shell && shell.shellConfig && shell.shellConfig.dock ? shell.shellConfig.dock : ({})
+-  readonly property var defaultDockConfig: shell && shell.defaultsConfig && shell.defaultsConfig.dock ? shell.defaultsConfig.dock : ({})
++  // A cloned dock gets neither the app library nor the dock settings from the
++  // shell, so it keeps a library of its own and reads shell.json itself.
++  readonly property var appLibrary: ownLibrary
++  AppLibrary { id: ownLibrary; shell: root.shell }
++
++  property var fileConfig: ({})
++  property var fileDefaults: ({})
++  function parsedDock(raw, previous) {
++    try {
++      var parsed = JSON.parse(raw)
++      return parsed && parsed.dock ? parsed.dock : ({})
++    } catch (error) {
++      return previous // half-written file: keep what was there
++    }
++  }
++  FileView {
++    path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
++    blockLoading: true
++    watchChanges: true
++    onFileChanged: reload()
++    onLoaded: root.fileConfig = root.parsedDock(text(), root.fileConfig)
++  }
++  FileView {
++    path: Quickshell.env("OMARCHY_PATH") + "/config/omarchy/shell.json"
++    blockLoading: true
++    onLoaded: root.fileDefaults = root.parsedDock(text(), root.fileDefaults)
++  }
++  readonly property var dockConfig: fileConfig
++  readonly property var defaultDockConfig: fileDefaults
+   readonly property string position: DockModel.normalizePosition(dockConfig.position)
+   readonly property bool vertical: DockModel.isVertical(position)
+   readonly property string visibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
+@@ -222,8 +249,31 @@
+     if (entry && root.appLibrary) root.appLibrary.launch(entry.id, entry.name)
+   }
+ 
++  // Unread count for a slot's badge. omarchy-kakaotalk-status writes the file:
++  // "off", "on" or the count.
++  property string kakaotalkStatus: ""
++
++  function badgeFor(key) {
++    if (key !== "kakaotalk" || !/^[1-9][0-9]{0,5}$/.test(kakaotalkStatus)) return ""
++    return kakaotalkStatus.length > 3 ? "999+" : kakaotalkStatus
++  }
++
++  FileView {
++    path: Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-kakaotalk-status"
++    watchChanges: true
++    printErrors: false
++    onFileChanged: reload()
++    onLoaded: root.kakaotalkStatus = String(text()).slice(0, 16).trim()
++  }
++
+   function activate(item) {
+     if (!item) return
++    // KakaoTalk's window may be parked on a hidden workspace beside Wine's own
++    // hidden window; its Hyprland config knows which one to bring out, or starts it.
++    if (item.key === "kakaotalk") {
++      Quickshell.execDetached(["hyprctl", "eval", "if not kakaotalk_show() then kakaotalk_toggle() end"])
++      return
++    }
+     var monitor = Hyprland.focusedMonitor
+     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+     var mode = root.appLibrary ? root.appLibrary.dockClickMode(item.key) : ""
+@@ -289,6 +339,11 @@
+ 
+   function quit(item) {
+     if (!item) return
++    // Closing its windows only hides KakaoTalk.
++    if (item.key === "kakaotalk") {
++      Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/omarchy-kakaotalk-quit"])
++      return
++    }
+     var windows = item.windows.slice()
+     for (var i = 0; i < windows.length; i++) windows[i].toplevel.close()
+   }
+--- a/DockWindow.qml
++++ b/DockWindow.qml
+@@ -799,6 +799,34 @@
+       Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+     }
+ 
++    Rectangle {
++      readonly property string label: window.dock ? window.dock.badgeFor(appSlot.key) : ""
++      visible: label !== ""
++      z: 1
++      height: Math.round(window.iconSize * 0.46)
++      width: Math.max(height, badgeText.implicitWidth + Math.round(height * 0.55))
++      radius: height / 2
++      // Over the icon's top right corner; it grows to the left, off its neighbour.
++      x: window.leftInset + window.iconInset + window.iconSize + Math.round(height * 0.35) - width
++      y: window.topInset + window.iconInset - Math.round(height * 0.3)
++      color: "#f4511e"
++      transform: Translate {
++        x: window.vertical ? 0 : appSlot.displayedShift
++        y: window.vertical ? appSlot.displayedShift : 0
++      }
++
++      Text {
++        id: badgeText
++        anchors.centerIn: parent
++        textFormat: Text.PlainText
++        text: parent.label
++        color: "white"
++        font.family: Style.font.family
++        font.pixelSize: Math.round(parent.height * 0.68)
++        font.bold: true
++      }
++    }
++
+     // With animations off it holds still rather than spinning through
+     // zero-length steps.
+     SequentialAnimation {

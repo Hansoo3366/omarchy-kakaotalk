@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# kakaotalk.dock is Omarchy's dock plus a KakaoTalk badge. After an Omarchy update, carry the
+# change over to the new dock; if that does not work, go back to Omarchy's own dock.
+src="${DOCK_SRC:-/usr/share/omarchy/shell/plugins/dock}"; dst="${DOCK_DST:-$HOME/.config/omarchy/plugins/kakaotalk.dock}"
+[[ -d "$dst/.upstream" && -d "$src" ]] || exit 0
+sums() { (cd "$src" && find . -type f | sort | xargs sha256sum); }
+[[ "$(sums)" == "$(cat "$dst/.upstream/sums")" ]] && exit 0
+tmp="$(mktemp -d)" || exit 0; ok=1   # left for the system to clean up in /tmp
+cp -aL "$src/." "$tmp/"
+for f in Dock.qml DockWindow.qml; do
+  git merge-file -q "$tmp/$f" "$dst/.upstream/$f" "$dst/$f" || ok=""
+done
+if [[ -n "$ok" && -f /usr/share/omarchy/shell/services/AppLibrary.qml ]]; then
+  cp "$dst/manifest.json" "$tmp/manifest.json"; mkdir -p "$tmp/.upstream"
+  cp "$src"/{Dock,DockWindow}.qml "$tmp/.upstream/"; sums >"$tmp/.upstream/sums"
+  cp -a "$tmp/." "$dst/"
+else
+  ${DOCK_DISABLE:-omarchy plugin disable kakaotalk.dock} >/dev/null 2>&1
+  ${DOCK_NOTIFY:-notify-send} -a Omarchy "독을 기본으로 되돌렸어요" "Omarchy 독이 바뀌어서 카카오톡 갯수 표시를 옮기지 못했어요." 2>/dev/null
+fi
+exit 0

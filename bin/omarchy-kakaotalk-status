@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Keeps $XDG_RUNTIME_DIR/omarchy-kakaotalk-status up to date for the bar widget:
+# "off", "on" (count unknown), or the unread count. One copy runs, only while KakaoTalk does.
+out="$XDG_RUNTIME_DIR/omarchy-kakaotalk-status"
+root="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-kakaotalk"
+exec 9>"$out.lock"; flock -n 9 || exit 0
+last=""; helper=""
+put() { [[ "$1" == "$last" ]] || { printf '%s\n' "$1" >"$out"; last="$1"; }; }
+running() { pgrep -u "$UID" -f 'KakaoTalk\.exe' >/dev/null; }
+finish() { [[ -n "$helper" ]] && kill "$helper" 2>/dev/null; put off; }
+trap finish EXIT; trap 'exit 0' TERM INT HUP
+
+export WINEPREFIX="$root/prefixes/KakaoTalk" WINEDEBUG=-all DISPLAY="${DISPLAY:-:0}"
+export WINEDLLOVERRIDES="winebth.sys=;winebus.sys=;winehid.sys=;wineusb.sys=;tabtip.exe=;winemenubuilder="
+wine="$(find "$root/runners" -maxdepth 3 -path '*/bin/wine' 2>/dev/null | sort -V | tail -n1)"
+
+for ((i = 0; i < 20; i++)); do running && break; sleep 2 9>&-; done
+while running; do
+  [[ -n "$last" && "$last" != off ]] || put on
+  if [[ -x "$wine" && -f "$root/ktcount.exe" ]]; then
+    # The helper prints a line per change; the timeout is only to notice KakaoTalk quitting.
+    exec 8< <(exec 9>&-; exec "$wine" "$root/ktcount.exe" 2>/dev/null); helper=$!
+    while running; do
+      if IFS= read -r -t 5 line <&8; then
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[0-9]{1,5}$ ]]; then put "$line"; else put on; fi
+      elif (($? <= 128)); then break; fi # helper ended
+    done
+    kill "$helper" 2>/dev/null; exec 8<&-; helper=""
+  fi
+  put on; sleep 10 9>&-
+done

@@ -1,0 +1,5 @@
+#!/bin/sh
+# KakaoTalk opens links and folders through this. Its own environment (Wine settings, no
+# Wayland, no input method) must not reach the browser, so open them from the session.
+systemd-run --user --quiet --collect -p KillMode=process -- /usr/bin/xdg-open "$@" && exit 0
+exec /usr/bin/xdg-open "$@"

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "kakaotalk.bar",
+  "name": "KakaoTalk",
+  "version": "1.0.0",
+  "author": "Hansoo3366",
+  "description": "KakaoTalk in the bar with its unread count. Click to show or hide it.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "KakaoTalk", "description": "Unread count; click to show or hide KakaoTalk", "category": "Chat", "allowMultiple": false, "defaultSection": "right" }
+}

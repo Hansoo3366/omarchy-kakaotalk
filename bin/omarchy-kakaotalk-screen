@@ -1,0 +1,177 @@
+#!/usr/bin/env -S python3 -I
+"""Make the maximize button of KakaoTalk's windows work under Hyprland.
+
+1. Hyprland does not tell X11 apps which part of the screen is free of the bar. Without
+   that, Wine makes a maximized window as large as the monitor and calls it fullscreen.
+   This publishes the free area.
+2. Omarchy ignores the maximize requests of apps, while Wine waits for the answer: it
+   believes that the window is large, and the buttons are out of place. This listens for
+the requests of Wine windows: one press fills the free area, the next goes back.
+The launcher starts it before KakaoTalk; it ends with KakaoTalk (or XWayland).
+"""
+import ctypes as C
+import fcntl
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "omarchy-kakaotalk-screen.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)
+
+W = C.c_ulong
+try:
+    x = C.CDLL("libX11.so.6")
+except OSError:
+    sys.exit(0)
+x.XOpenDisplay.restype = C.c_void_p
+x.XDefaultRootWindow.restype = x.XInternAtom.restype = W
+HANDLER = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)
+ignore = HANDLER(lambda *_: 0)  # a window may close between two calls
+x.XSetErrorHandler(ignore)
+raw = x.XOpenDisplay(None)
+if not raw:
+    sys.exit(0)
+d = C.c_void_p(raw)
+root = x.XDefaultRootWindow(d)
+STATE, VERT, HORZ, GTK, NET = (x.XInternAtom(d, n, 0) for n in (
+    b"_NET_WM_STATE", b"_NET_WM_STATE_MAXIMIZED_VERT", b"_NET_WM_STATE_MAXIMIZED_HORZ",
+    b"_GTK_WORKAREAS_D0", b"_NET_WORKAREA"))
+
+
+def hyprctl(*args):
+    out = subprocess.run(["hyprctl", *args, "-j"], capture_output=True, text=True, timeout=3).stdout
+    return json.loads(out)
+
+
+def screens():
+    """[(monitor, free area)] in X11 coordinates, the focused monitor first."""
+    try:
+        zero = bool(hyprctl("getoption", "xwayland:force_zero_scaling").get("bool"))
+        monitors = hyprctl("monitors")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    found = []
+    for m in sorted(monitors, key=lambda m: not m["focused"]):
+        w, h = (m["height"], m["width"]) if m["transform"] % 2 else (m["width"], m["height"])
+        k = m["scale"] if zero else 1
+        if not zero:
+            w, h = round(w / m["scale"]), round(h / m["scale"])
+        left, top, right, bottom = (round(v * k) for v in m["reserved"])
+        mx, my = round(m["x"] * k), round(m["y"] * k)
+        found.append(((mx, my, w, h), (mx + left, my + top, w - left - right, h - top - bottom)))
+    return found
+
+
+def publish(found):
+    areas = [v for _, area in found for v in area]
+    for name, values in ((GTK, areas), (NET, areas[:4])):
+        if values:
+            x.XChangeProperty(d, W(root), W(name), W(6), 32, 0, (W * len(values))(*values), len(values))
+    x.XFlush(d)
+
+
+def is_wine(window):
+    kind, fmt, n, left, data = W(), C.c_int(), W(), W(), C.c_void_p()
+    if x.XGetWindowProperty(d, W(window), W(67), C.c_long(0), C.c_long(64), 0, W(0), C.byref(kind),
+                            C.byref(fmt), C.byref(n), C.byref(left), C.byref(data)) or not data.value:
+        return False
+    value = C.string_at(data, n.value)
+    x.XFree(data)
+    return b"steam_proton" in value
+
+
+before = {}  # filled window: its place before
+last = None  # the latest of those places
+
+
+def answer(window):
+    """Wine sends nothing more until the state property is written. Adding nothing to it is
+    enough: Wine reads "normal window" there, so every press of the button is a new request."""
+    x.XChangeProperty(d, W(window), W(STATE), W(4), 32, 2, (W * 1)(), 0)
+
+
+def geometry(window):
+    r, gx, gy, w, h, b, dep = W(), C.c_int(), C.c_int(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+    if x.XGetGeometry(d, W(window), C.byref(r), C.byref(gx), C.byref(gy), C.byref(w), C.byref(h), C.byref(b), C.byref(dep)):
+        return gx.value, gy.value, w.value, h.value
+    return None
+
+
+def usual(area):
+    w, h = min(900, area[2] * 3 // 4), min(700, area[3] * 3 // 4)
+    return area[0] + (area[2] - w) // 2, area[1] + (area[3] - h) // 2, w, h
+
+
+def opened(window):
+    """KakaoTalk saves the filled size as the window's normal size when it is closed like
+    that, and opens the next photo filled. Windows opens it in the size from before."""
+    now = geometry(window)
+    if not now or now[2] < 300 or now[3] < 300:
+        return
+    time.sleep(0.15)  # let Hyprland finish placing it
+    now = geometry(window)
+    # Hyprland may have moved and trimmed it a little.
+    area = next((a for _, a in screens() if now and now[2] >= a[2] * 0.9 and now[3] >= a[3] * 0.9), None)
+    if area:
+        x.XMoveResizeWindow(d, W(window), *(last or usual(area)))
+        x.XFlush(d)
+
+
+def toggle(window, want):
+    global last
+    now = geometry(window)
+    found = screens()
+    if not now or not found:
+        return
+    cx, cy = now[0] + now[2] // 2, now[1] + now[3] // 2
+    area = next((a for (mx, my, w, h), a in found if mx <= cx < mx + w and my <= cy < my + h), found[0][1])
+    back = before.pop(window, None)
+    if now == area:
+        place = back or last or usual(area)
+    elif want:
+        before[window] = last = now
+        place = area
+    else:
+        place = back or now
+    answer(window)
+    x.XMoveResizeWindow(d, W(window), *place)
+    x.XFlush(d)
+    publish(found)
+
+
+class ClientMessage(C.Structure):
+    _fields_ = [("type", C.c_int), ("serial", W), ("send_event", C.c_int), ("display", C.c_void_p), ("window", W),
+                ("message_type", W), ("format", C.c_int), ("data", C.c_long * 5), ("pad", C.c_long * 24)]
+
+
+def running():
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", r"KakaoTalk\.exe"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+publish(screens())
+if "--once" in sys.argv:
+    sys.exit(0)
+x.XSelectInput(d, W(root), C.c_long(1 << 19))  # SubstructureNotifyMask
+x.XFlush(d)
+event = ClientMessage()
+started = time.monotonic()
+while True:
+    while x.XPending(d):
+        x.XNextEvent(d, C.byref(event))
+        if event.type == 17:  # DestroyNotify: the window is one field later
+            before.pop(event.message_type, None)
+        elif event.type == 19 and is_wine(event.message_type):  # MapNotify, same layout
+            opened(event.message_type)
+        # data: 1 = maximize, 0 = back to normal, then the states it is about
+        elif (event.type == 33 and event.message_type == STATE
+                and {event.data[1], event.data[2]} & {VERT, HORZ} and is_wine(event.window)):
+            toggle(event.window, event.data[0] == 1)
+    ready = select.select([x.XConnectionNumber(d)], [], [], 60)[0]
+    if not ready and time.monotonic() - started > 90 and not running():
+        break

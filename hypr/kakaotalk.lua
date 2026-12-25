@@ -149,7 +149,7 @@ local function maybe_reposition_fcitx_popup(window)
   -- beside the top header; on chatrooms/dialogs, place right above the input box.
   if math.abs(fx - ax) <= 32 and math.abs(fy - ay) <= 48 then
     local target_x, target_y
-    if (active.title or "") == "KakaoTalk" then
+    if active.title == "KakaoTalk" or active.title == "카카오톡" then
       target_x = ax + 86
       target_y = ay + 48
     else
@@ -342,14 +342,46 @@ o.window({
   ["hyprbars:no_bar"] = true,
 })
 
-hl.on("window.active", function(window)
-  if window and window.address and not is_kakaotalk_tooltip(window) and not is_wine_desktop_shell(window) then
-    last_focused_address = window.address
-    if is_kakaotalk_window(window) and clip_bridge_bin ~= "/.local/bin/omarchy-kakaotalk-clip-bridge" then
-      -- Convert Wayland PNG-only screenshots/images to BMP on focus so Ctrl+V
-      -- works directly in KakaoTalk without a background polling daemon.
-      hl.dispatch(hl.dsp.exec_cmd(clip_bridge_bin))
+-- KakaoTalk passes focus between its own windows many times per popup, so run the
+-- clipboard bridge only when focus really enters or leaves KakaoTalk.
+local kakaotalk_focused = false
+local has_clip_bridge = clip_bridge_bin ~= "/.local/bin/omarchy-kakaotalk-clip-bridge"
+
+local function set_kakaotalk_focused(focused)
+  if focused == kakaotalk_focused then
+    return
+  end
+  kakaotalk_focused = focused
+  if not has_clip_bridge then
+    return
+  end
+  if focused then
+    -- In: PNG-only screenshots become BMP so Ctrl+V works in KakaoTalk.
+    hl.dispatch(hl.dsp.exec_cmd(clip_bridge_bin))
+  else
+    -- Out: the original PNG goes back for every other app.
+    local saved = io.open((os.getenv("XDG_RUNTIME_DIR") or "") .. "/omarchy-kakaotalk-clip/original.png", "r")
+    if saved then
+      saved:close()
+      hl.dispatch(hl.dsp.exec_cmd(clip_bridge_bin .. " --leave"))
     end
+  end
+end
+
+hl.on("window.active", function(window)
+  if not window or not window.address then
+    -- Nothing focused: a gap between KakaoTalk's own popups, or KakaoTalk went to
+    -- the tray on an empty workspace. Only the second is still true a bit later.
+    hl.timer(function()
+      if not is_kakaotalk_window(hl.get_active_window()) then
+        set_kakaotalk_focused(false)
+      end
+    end, { timeout = 300, type = "oneshot" })
+    return
+  end
+  if not is_kakaotalk_tooltip(window) and not is_wine_desktop_shell(window) then
+    last_focused_address = window.address
+    set_kakaotalk_focused(is_kakaotalk_window(window))
   end
 end)
 

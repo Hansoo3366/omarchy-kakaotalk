@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Puts the emoji/text fixes back when a setup or runner reinstall removed them.
+# Runs at every KakaoTalk start; does nothing when all is in place.
+# usage: omarchy-kakaotalk-text-fix <path of the wine binary> <prefix>
+wine="$1"; prefix="$2"
+root="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-kakaotalk"; fix="$root/patched"
+[[ -x "$wine" && -d "$prefix" && -d "$fix/dll" ]] || exit 0
+runner="$(dirname "$(dirname "$wine")")"; libs="$runner/lib/wine/i386-windows"
+unknown=""
+for new in "$fix"/dll/*.dll; do
+  name="${new##*/}"; cur="$libs/$name"
+  cmp -s "$new" "$cur" && continue
+  # Only replace files these were built for. Another Wine version needs a new build.
+  if grep -qx "$(sha256sum <"$cur" | cut -d' ' -f1) $name" "$fix/stock.sha256"; then
+    cp "$new" "$libs/.$name.new" && mv -f "$libs/.$name.new" "$cur"
+  else unknown=1; fi
+done
+note="$fix/.told-${runner##*/}"
+if [[ -n "$unknown" && ! -e "$note" ]]; then
+  : >"$note"
+  ${KAKAOTALK_NOTIFY:-notify-send} -a KakaoTalk "카카오톡 글자 수정이 빠졌어요" "Wine 버전이 바뀌어 이모지가 ☒로 보일 수 있어요. tools/wine-text를 다시 빌드해야 해요." 2>/dev/null
+fi
+fonts="$prefix/drive_c/windows/Fonts"
+for f in "$fix"/fonts/*.ttf; do [[ -e "$fonts/${f##*/}" ]] || cp "$f" "$fonts/"; done
+if ! grep -q '^"Noto Sans CJK KR Medium"=.*KakaoTalkEmoji' "$prefix/system.reg" || ! grep -q '^"Noto Sans CJK JP Medium"=.*KakaoTalkEmoji' "$prefix/system.reg" || ! grep -q '^"FontSmoothingType"=dword:00000002' "$prefix/user.reg"; then
+  WINEPREFIX="$prefix" WINEDEBUG=-all timeout 60 "$wine" regedit /S "Z:${fix//\//\\}\\fonts.reg" >/dev/null 2>&1
+fi
+exit 0

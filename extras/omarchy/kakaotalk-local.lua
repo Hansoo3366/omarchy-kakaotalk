@@ -1,0 +1,214 @@
+-- Local fixes on top of kakaotalk.lua (kept apart: install.sh overwrites that file).
+
+-- KakaoTalk under Wine moves focus between its windows many times when a menu
+-- or tooltip opens and closes, and Hyprland warps the cursor on focus changes,
+-- so the mouse jumped. Turn warps off only while a Wine window is focused.
+local default_no_warps = hl.get_config("cursor.no_warps") == true
+local current = default_no_warps
+
+local function set_no_warps(want)
+  if want ~= current then
+    current = want
+    hl.config({ cursor = { no_warps = want } })
+  end
+end
+
+local function is_wine_window(window) return window ~= nil and window.xwayland and window.class == "steam_proton" end
+
+-- When KakaoTalk hides, Wine asks to activate its own hidden 160x20 desktop window
+-- just after another app got the focus, and the mouse was warped onto it (top left
+-- of the screen). So warps come back a moment later, not at once.
+local function update(window)
+  if is_wine_window(window) then
+    set_no_warps(true)
+  elseif current ~= default_no_warps then
+    hl.timer(function()
+      if not is_wine_window(hl.get_active_window()) then set_no_warps(default_no_warps) end
+    end, { timeout = 500, type = "oneshot" })
+  end
+end
+
+hl.on("window.active", function(window)
+  -- Brief gaps with no focused window happen between KakaoTalk's own popups.
+  if window then update(window) end
+end)
+update(hl.get_active_window())
+
+-- KakaoTalk closes profiles, photo viewers, menus and pickers as soon as they
+-- lose focus. With focus-follows-mouse, a one pixel mouse move over another
+-- KakaoTalk window took the focus and closed them. While KakaoTalk has the focus
+-- and more than one window open, focus moves on click only, as on Windows.
+local default_follow_mouse = hl.get_config("input.follow_mouse") or 1
+local current_follow_mouse = default_follow_mouse
+
+local function is_wine(window)
+  return window ~= nil and window.xwayland == true and window.class == "steam_proton"
+end
+
+-- See "KakaoTalk opens its own main window" below.
+local PARKED = "special:kakaotalk-parked"
+local function is_parked(window) return window.workspace ~= nil and window.workspace.name == PARKED end
+
+local function update_follow_mouse(closing)
+  local want, count = default_follow_mouse, 0
+  if is_wine(hl.get_active_window()) then
+    for _, w in ipairs(hl.get_windows()) do
+      -- Skip Wine's 160x20 desktop shell and tooltips.
+      if is_wine(w) and not is_parked(w) and w.size.y > 48 and not (closing and w.address == closing.address) then count = count + 1 end
+    end
+    if count > 1 then want = 2 end
+  end
+  if want ~= current_follow_mouse then
+    current_follow_mouse = want
+    hl.config({ input = { follow_mouse = want } })
+  end
+end
+
+hl.on("window.active", function() update_follow_mouse() end)
+hl.on("window.open", function() update_follow_mouse() end)
+hl.on("window.close", function(window) update_follow_mouse(window) end)
+update_follow_mouse()
+
+-- KakaoTalk's windows have fixed, phone-like sizes: float them like on Windows
+-- instead of stretching the friend list or a photo over half the screen.
+o.window({ class = "^steam_proton$", title = "^(카카오톡|KakaoTalk)$" }, { float = true })
+hl.on("window.open_early", function(window)
+  if is_wine(window) then
+    local f = io.open("/proc/" .. tostring(window.pid) .. "/cmdline", "r")
+    local cmd = f and f:read("*a") or ""
+    if f then f:close() end
+    if cmd:find("KakaoTalk%.exe") then
+      hl.dispatch(hl.dsp.window.float({ action = "on", window = "address:" .. window.address }))
+    end
+  end
+end)
+
+-- A new-message notification is an untitled KakaoTalk window. While another app is
+-- in use it must not take the keyboard, or typing lands in the notification.
+local quiet_popups = hl.window_rule({
+  match = { class = "^steam_proton$", title = "^$", xwayland = true },
+  no_initial_focus = true,
+  suppress_event = "activate activatefocus",
+})
+local function update_quiet_popups(window) quiet_popups:set_enabled(not is_wine(window)) end
+hl.on("window.active", function(window)
+  -- No focused window for a moment between KakaoTalk's own popups: keep as is.
+  if window then update_quiet_popups(window) end
+end)
+update_quiet_popups(hl.get_active_window())
+
+-- Now and then KakaoTalk is the active window but X11 has no keyboard focus, so typing
+-- does nothing. Check once shortly after a KakaoTalk window becomes active.
+local focus_check_pending = false
+hl.on("window.active", function(window)
+  if not is_wine(window) or focus_check_pending then return end
+  focus_check_pending = true
+  hl.timer(function()
+    focus_check_pending = false
+    if is_wine(hl.get_active_window()) then
+      hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/omarchy-kakaotalk-focus-fix")
+    end
+  end, { timeout = 120, type = "oneshot" })
+end)
+
+-- KakaoTalk draws its own title bar and close button; skip Omarchy's floating
+-- title bar so there is only one "x".
+o.window({ tag = "kakaotalk-app" }, { ["hyprbars:no_bar"] = true })
+
+-- KakaoTalk opens its own main window whenever a message arrives while it is closed.
+-- Unless the user asked for it (bar icon, Super+Shift+K or the app launcher, which all
+-- end up in kakaotalk_show), keep it on a hidden workspace, away from focus.
+local function is_main(window) return is_wine(window) and (window.title == "카카오톡" or window.title == "KakaoTalk") end
+local function find_main()
+  for _, w in ipairs(hl.get_windows()) do
+    if is_main(w) then return w end
+  end
+end
+
+local park_rule = hl.window_rule({
+  match = { class = "^steam_proton$", title = "^(카카오톡|KakaoTalk)$", xwayland = true },
+  workspace = PARKED .. " silent",
+  no_initial_focus = true,
+  suppress_event = "activate activatefocus",
+})
+local show_until = 0
+local function update_park_rule()
+  -- The login window has the same title: the main window that follows it is wanted.
+  park_rule:set_enabled(os.time() >= show_until and not is_main(hl.get_active_window()))
+end
+hl.on("window.active", update_park_rule)
+update_park_rule()
+-- One request shows one window. Only a cold start keeps its time: login comes first.
+local cold_start = false
+hl.on("window.open", function(window)
+  if is_main(window) and not cold_start then
+    show_until = 0
+    update_park_rule()
+  end
+end)
+
+-- Global: the launcher and the bar icon call these through "hyprctl eval".
+-- seconds: how long a main window that opens counts as asked for.
+function kakaotalk_show(seconds)
+  show_until = os.time() + (seconds or 15)
+  cold_start = (seconds or 15) > 15
+  update_park_rule()
+  hl.timer(update_park_rule, { timeout = ((seconds or 15) + 1) * 1000, type = "oneshot" })
+  local main = find_main()
+  if not main then return false end
+  local target = "address:" .. main.address
+  if is_parked(main) then
+    local workspace = hl.get_active_workspace()
+    hl.dispatch(hl.dsp.window.move({ workspace = tostring(workspace and workspace.id or 1), window = target, follow = false }))
+  end
+  hl.dispatch(hl.dsp.focus({ window = target }))
+  return true
+end
+
+-- Super+Shift+K: show KakaoTalk, or hide it when it is in front.
+function kakaotalk_toggle()
+  local main, active = find_main(), hl.get_active_window()
+  if main and active and active.address == main.address then
+    show_until = 0
+    -- kakaotalk.lua turns this into Alt+F4, which hides KakaoTalk; it keeps running.
+    hl.dispatch(hl.dsp.window.close({ window = "address:" .. main.address }))
+  elseif not kakaotalk_show() then
+    hl.exec_cmd("uwsm-app -- " .. os.getenv("HOME") .. "/.local/bin/omarchy-kakaotalk")
+  end
+end
+o.bind("SUPER + SHIFT + K", "KakaoTalk", function() kakaotalk_toggle() end)
+
+-- Feed the bar icon while KakaoTalk runs. The script exits if a copy is running.
+local function start_status() hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/omarchy-kakaotalk-status") end
+hl.on("window.open", function(window)
+  if is_wine(window) and (window.title == "카카오톡" or window.title == "KakaoTalk") then start_status() end
+end)
+start_status()
+
+-- Drag KakaoTalk by its own title strip. Hyprland 0.57 advertises
+-- _NET_WM_MOVERESIZE to X11 apps but ignores it, so Wine's title bar drag did
+-- nothing. A press on the top strip (left of the window buttons) starts
+-- Hyprland's own window drag; every other press goes to KakaoTalk untouched.
+-- Hyprland ends the drag by itself on release.
+local STRIP_HEIGHT, BUTTONS_WIDTH = 26, 130
+
+local function in_title_strip()
+  local w = hl.get_active_window()
+  if not w or not w.xwayland or w.class ~= "steam_proton" or w.fullscreen == 2 then return false end
+  local p = hl.get_cursor_pos()
+  if not p or w.size.x < 300 or w.size.y < 300 then return false end
+  local x, y = p.x - w.at.x, p.y - w.at.y
+  return y >= 0 and y < STRIP_HEIGHT and x >= 0 and x < w.size.x - BUTTONS_WIDTH
+end
+
+local drag_bind = hl.bind("mouse:272", function()
+  local ok, inside = pcall(in_title_strip)
+  if not ok or not inside then return { ok = true, pass_event = true } end
+  hl.dispatch(hl.dsp.window.drag())
+end, { description = "Drag KakaoTalk by its title strip" })
+
+local function update_drag_bind(window)
+  drag_bind:set_enabled(window ~= nil and window.xwayland == true and window.class == "steam_proton")
+end
+hl.on("window.active", update_drag_bind)
+update_drag_bind(hl.get_active_window())

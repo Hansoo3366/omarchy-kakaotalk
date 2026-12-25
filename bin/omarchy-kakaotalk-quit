@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Really quit KakaoTalk (closing its window only hides it): ask first, then stop its Wine.
+root="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-kakaotalk"
+export WINEPREFIX="$root/prefixes/KakaoTalk" WINEDEBUG=-all DISPLAY="${DISPLAY:-:0}"
+pid="$(pgrep -u "$UID" -f 'KakaoTalk\.exe' | head -1)"; [[ -n "$pid" ]] || exit 0
+wine="$(find "$root/runners" -maxdepth 3 -path '*/bin/wine' | sort -V | tail -n1)"; [[ -x "$wine" ]] || exit 1
+timeout 15 "$wine" wineboot -e >/dev/null 2>&1
+for ((i = 0; i < 6; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+timeout 15 "${wine}server" -k

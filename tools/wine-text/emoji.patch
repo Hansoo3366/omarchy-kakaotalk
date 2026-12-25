@@ -1,0 +1,562 @@
+diff --git i/dlls/gdi32/text.c w/dlls/gdi32/text.c
+index 9ea6ae2..5d26e8b 100644
+--- i/dlls/gdi32/text.c
++++ w/dlls/gdi32/text.c
+@@ -56,6 +56,8 @@
+ #include "gdi_private.h"
+ #include "resource.h"
+ 
++#include "wine/emoji_map.h"
++
+ WINE_DEFAULT_DEBUG_CHANNEL(bidi);
+ 
+ /* HELPER FUNCTIONS AND DECLARATIONS */
+@@ -950,61 +952,23 @@ HFONT WINAPI CreateFontW( INT height, INT width, INT esc, INT orient, INT weight
+     return CreateFontIndirectW( &logfont );
+ }
+ 
+-/***********************************************************************
+- *           ExtTextOutW    (GDI32.@)
+- */
+-BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+-                         const WCHAR *str, UINT count, const INT *dx )
++/* Shaped glyphs come from the selected font alone. When it lacks some, use plain
++ * characters instead, which win32u takes from the linked fonts. */
++static BOOL has_missing_glyphs( const WCHAR *str, UINT count, const WORD *glyphs, int glyphs_count )
++{
++    int i;
++
++    for (i = 0; i < count; i++) if (str[i] < 0x20) return FALSE;
++    for (i = 0; i < glyphs_count; i++) if (!glyphs[i]) return TRUE;
++    return FALSE;
++}
++
++static BOOL ext_text_out( HDC hdc, DC_ATTR *dc_attr, INT x, INT y, UINT flags, const RECT *rect,
++                          const WCHAR *str, UINT count, const INT *dx )
+ {
+     WORD *glyphs = NULL;
+-    DC_ATTR *dc_attr;
+     BOOL ret;
+ 
+-    if (count > INT_MAX) return FALSE;
+-    if (is_meta_dc( hdc )) return METADC_ExtTextOut( hdc, x, y, flags, rect, str, count, dx );
+-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+-    if (dc_attr->print) print_call_start_page( dc_attr );
+-    if (dc_attr->emf && !EMFDC_ExtTextOut( dc_attr, x, y, flags, rect, str, count, dx ))
+-        return FALSE;
+-
+-    /* HACK: Use Microsoft Sans Serif for Thai. */
+-    do
+-    {
+-        BOOL is_thai = FALSE;
+-        int i;
+-
+-        for (i = 0; i < count; ++i)
+-        {
+-            if (str[i] >= 0x0e00 && str[i] <= 0x0e7f)
+-                is_thai = TRUE;
+-        }
+-
+-        if (is_thai)
+-        {
+-            const WCHAR *font_name = L"Microsoft Sans Serif";
+-            HFONT old_font, new_font;
+-            LOGFONTW log_font;
+-
+-            if (!(old_font = GetCurrentObject(hdc, OBJ_FONT))
+-                    || !GetObjectW(old_font, sizeof(log_font), &log_font))
+-                break;
+-
+-            if (wcscmp(log_font.lfFaceName, font_name) != 0)
+-            {
+-                wcscpy(log_font.lfFaceName, font_name);
+-                if (!(new_font = CreateFontIndirectW(&log_font)))
+-                    break;
+-
+-                SelectObject(hdc, new_font);
+-                ret = ExtTextOutW(hdc, x, y, flags, rect, str, count, dx);
+-                DeleteObject(new_font);
+-                SelectObject(hdc, old_font);
+-
+-                return ret;
+-            }
+-        }
+-    } while (0);
+-
+     if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0)
+     {
+         UINT bidi_flags;
+@@ -1013,11 +977,14 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+         bidi_flags = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING)
+             ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
+ 
+-        if (BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags, NULL, 0, NULL,
+-                      &glyphs, &glyphs_count, NULL ))
++        ret = BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags, NULL, 0, NULL,
++                            &glyphs, &glyphs_count, NULL );
++        if (glyphs && has_missing_glyphs( str, count, glyphs, glyphs_count ))
+         {
+-            dx = NULL;
++            HeapFree( GetProcessHeap(), 0, glyphs );
++            glyphs = NULL;
+         }
++        else if (ret) dx = NULL;
+ 
+         flags |= ETO_IGNORELANGUAGE;
+         if (glyphs)
+@@ -1034,6 +1001,35 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+     return ret;
+ }
+ 
++/***********************************************************************
++ *           ExtTextOutW    (GDI32.@)
++ */
++BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
++                         const WCHAR *str, UINT count, const INT *dx )
++{
++    DC_ATTR *dc_attr;
++    BOOL ret;
++
++    if (count > INT_MAX) return FALSE;
++    if (is_meta_dc( hdc )) return METADC_ExtTextOut( hdc, x, y, flags, rect, str, count, dx );
++    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
++    if (dc_attr->print) print_call_start_page( dc_attr );
++    if (dc_attr->emf && !EMFDC_ExtTextOut( dc_attr, x, y, flags, rect, str, count, dx ))
++        return FALSE;
++
++    if (!(flags & ETO_GLYPH_INDEX) && emoji_needed( str, count ))
++    {
++        WCHAR *mapped = HeapAlloc( GetProcessHeap(), 0, count * sizeof(WCHAR) );
++
++        if (!mapped) return FALSE;
++        emoji_map( str, count, mapped );
++        ret = ext_text_out( hdc, dc_attr, x, y, flags, rect, mapped, count, dx );
++        HeapFree( GetProcessHeap(), 0, mapped );
++        return ret;
++    }
++    return ext_text_out( hdc, dc_attr, x, y, flags, rect, str, count, dx );
++}
++
+ /***********************************************************************
+  *           ExtTextOutA    (GDI32.@)
+  */
+@@ -1419,6 +1415,7 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+                                    INT *nfit, INT *dxs, SIZE *size )
+ {
+     WORD *glyphs = NULL, *cluster_map = NULL;
++    WCHAR *mapped = NULL;
+     unsigned int i, j;
+     DC_ATTR *dc_attr;
+     int glyphs_count;
+@@ -1428,6 +1425,13 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+     if (count < 0) return FALSE;
+ 
++    if (emoji_needed( str, count ))
++    {
++        if (!(mapped = HeapAlloc( GetProcessHeap(), 0, count * sizeof(WCHAR) ))) return FALSE;
++        emoji_map( str, count, mapped );
++        str = mapped;
++    }
++
+     bidi_flags = dc_attr->text_align & TA_RTLREADING ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
+     bidi_flags |= WINE_GCPW_DISABLE_REORDERING;
+ 
+@@ -1436,6 +1440,13 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+     BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags, NULL, 0, NULL,
+                   &glyphs, &glyphs_count, &cluster_map );
+ 
++    if (glyphs && has_missing_glyphs( str, count, glyphs, glyphs_count ))
++    {
++        HeapFree( GetProcessHeap(), 0, glyphs );
++        HeapFree( GetProcessHeap(), 0, cluster_map );
++        glyphs = cluster_map = NULL;
++    }
++
+     if (glyphs)
+     {
+         BOOL need_extents = dxs || nfit;
+@@ -1481,6 +1492,7 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+     else
+         ret = NtGdiGetTextExtentExW( hdc, str, count, max_ext, nfit, dxs, size, 0 );
+ 
++    HeapFree( GetProcessHeap(), 0, mapped );
+     return ret;
+ }
+ 
+diff --git i/dlls/gdiplus/graphics.c w/dlls/gdiplus/graphics.c
+index 79f26cd..44246f0 100644
+--- i/dlls/gdiplus/graphics.c
++++ w/dlls/gdiplus/graphics.c
+@@ -40,6 +40,7 @@
+ #include "gdiplus_private.h"
+ #include "wine/debug.h"
+ #include "wine/list.h"
++#include "wine/emoji_map.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
+ 
+@@ -5579,7 +5580,8 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD
+ 
+     /* Newlines won't have a glyph but don't need a fallback */
+     for (progress = 0; progress < length; progress++)
+-        if (info->string[progress] == '\r' || info->string[progress] == '\n')
++        if (info->string[progress] == '\r' || info->string[progress] == '\n' ||
++            (info->string[progress] >= 0xe000 && info->string[progress] <= 0xf8ff)) /* linked by gdi */
+             glyph_indices[progress] = 0;
+ 
+     GetGlobalFontLinkObject(&iMLFL);
+@@ -5607,8 +5609,18 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD
+             hr = IMLangFontLink_MapFont(iMLFL, info->hdc, string_codepages, hfont, &map_hfont);
+             if (SUCCEEDED(hr))
+             {
++                WORD mapped_glyph;
++
+                 old_font = SelectObject(info->hdc, map_hfont);
+-                stat = GdipCreateFontFromDC(info->hdc, &gpfont);
++                /* the font for a code page may not have the character either; gdi links the base font */
++                if (GetGlyphIndicesW(info->hdc, &info->string[progress], 1, &mapped_glyph,
++                                     GGI_MARK_NONEXISTING_GLYPHS) == 1 && mapped_glyph == 0xffff)
++                {
++                    stat = GenericError;
++                    processed = 1;
++                }
++                else
++                    stat = GdipCreateFontFromDC(info->hdc, &gpfont);
+                 SelectObject(info->hdc, old_font);
+                 IMLangFontLink_ReleaseFont(iMLFL, map_hfont);
+                 if (stat == Ok)
+@@ -5772,6 +5784,21 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
+ 
+     length = j;
+ 
++    if (emoji_needed(stringdup, length))
++    {
++        WCHAR *mapped = calloc(length + 1, sizeof(WCHAR));
++
++        if (!mapped)
++        {
++            free(hotkeyprefix_offsets);
++            free(stringdup);
++            return OutOfMemory;
++        }
++        emoji_map(stringdup, length, mapped);
++        free(stringdup);
++        info.string = stringdup = mapped;
++    }
++
+     halign = format->align;
+ 
+     generate_font_link_info(&info, length, font);
+diff --git i/dlls/riched20/caret.c w/dlls/riched20/caret.c
+index 9b94bcb..b429a61 100644
+--- i/dlls/riched20/caret.c
++++ w/dlls/riched20/caret.c
+@@ -22,6 +22,9 @@
+ 
+ #include "editor.h"
+ 
++#include "wine/emoji_map.h"
++#define EMOJI_CONTEXT 64
++
+ WINE_DEFAULT_DEBUG_CHANNEL(richedit);
+ 
+ void ME_SetCursorToStart(ME_TextEditor *editor, ME_Cursor *cursor)
+@@ -1422,6 +1425,29 @@ void ME_SendSelChange(ME_TextEditor *editor)
+   }
+ }
+ 
++/* Number of UTF-16 units of the character after or before the cursor; an emoji can take many. */
++int cursor_char_len( ME_TextEditor *editor, const ME_Cursor *cursor, BOOL forward )
++{
++  WCHAR text[EMOJI_CONTEXT + 1], mapped[EMOJI_CONTEXT];
++  ME_Cursor start = *cursor;
++  int len = EMOJI_CONTEXT, i;
++
++  /* stay in the paragraph: its end counts as one character */
++  if (forward) len = min( len, cursor->para->nCharOfs + para_end_run( cursor->para )->nCharOfs - ME_GetCursorOfs( cursor ) );
++  else
++  {
++    len = min( len, cursor->run->nCharOfs + cursor->nOffset );
++    if (len > 0) ME_MoveCursorChars( editor, &start, -len, FALSE );
++  }
++  if (len <= 1) return 1;
++  len = ME_GetTextW( editor, text, len, &start, len, FALSE, FALSE );
++  if (len <= 1 || !emoji_needed( text, len )) return 1;
++  emoji_map( text, len, mapped );
++  if (forward) for (i = 1; i < len && mapped[i] == EMOJI_FILLER; i++) {}
++  else for (i = 1; i < len && mapped[len - i] == EMOJI_FILLER; i++) {}
++  return i;
++}
++
+ BOOL
+ ME_ArrowKey(ME_TextEditor *editor, int nVKey, BOOL extend, BOOL ctrl)
+ {
+@@ -1436,13 +1462,13 @@ ME_ArrowKey(ME_TextEditor *editor, int nVKey, BOOL extend, BOOL ctrl)
+       if (ctrl)
+         success = ME_MoveCursorWords(editor, &tmp_curs, -1);
+       else
+-        success = ME_MoveCursorChars(editor, &tmp_curs, -1, extend);
++        success = ME_MoveCursorChars(editor, &tmp_curs, -cursor_char_len(editor, &tmp_curs, FALSE), extend);
+       break;
+     case VK_RIGHT:
+       if (ctrl)
+         success = ME_MoveCursorWords(editor, &tmp_curs, +1);
+       else
+-        success = ME_MoveCursorChars(editor, &tmp_curs, +1, extend);
++        success = ME_MoveCursorChars(editor, &tmp_curs, cursor_char_len(editor, &tmp_curs, TRUE), extend);
+       break;
+     case VK_UP:
+       cursor_move_line( editor, &tmp_curs, TRUE, extend );
+diff --git i/dlls/riched20/editor.c w/dlls/riched20/editor.c
+index 1a0c444..b7566dc 100644
+--- i/dlls/riched20/editor.c
++++ w/dlls/riched20/editor.c
+@@ -2583,6 +2583,9 @@ ME_KeyDown(ME_TextEditor *editor, WORD nKey)
+       return TRUE;
+     case VK_BACK:
+     case VK_DELETE:
++    {
++      int nChars;
++
+       editor->nUDArrowX = -1;
+       /* FIXME backspace and delete aren't the same, they act different wrt paragraph style of the merged paragraph */
+       if (editor->props & TXTBIT_READONLY)
+@@ -2596,15 +2599,16 @@ ME_KeyDown(ME_TextEditor *editor, WORD nKey)
+       {
+         /* Delete stops group typing.
+          * (See MSDN remarks on EM_STOPGROUPTYPING message) */
+-        ME_DeleteTextAtCursor(editor, 1, 1);
++        ME_DeleteTextAtCursor(editor, 1, cursor_char_len(editor, &editor->pCursors[1], TRUE));
+         ME_CommitUndo(editor);
+       }
+-      else if (ME_ArrowKey(editor, VK_LEFT, FALSE, FALSE))
++      else if ((nChars = cursor_char_len(editor, &editor->pCursors[0], FALSE)),
++               ME_ArrowKey(editor, VK_LEFT, FALSE, FALSE))
+       {
+         BOOL bDeletionSucceeded;
+         /* Backspace can be grouped for a single undo */
+         ME_ContinueCoalescingTransaction(editor);
+-        bDeletionSucceeded = ME_DeleteTextAtCursor(editor, 1, 1);
++        bDeletionSucceeded = ME_DeleteTextAtCursor(editor, 1, nChars);
+         if (!bDeletionSucceeded && !editor->bEmulateVersion10) { /* v4.1 */
+           /* Deletion was prevented so the cursor is moved back to where it was.
+            * (e.g. this happens when trying to delete cell boundaries)
+@@ -2620,6 +2624,7 @@ ME_KeyDown(ME_TextEditor *editor, WORD nKey)
+       ME_UpdateRepaint(editor, FALSE);
+       ME_SendRequestResize(editor, FALSE);
+       return TRUE;
++    }
+     case VK_RETURN:
+       if (!editor->bEmulateVersion10)
+           return handle_enter(editor);
+diff --git i/dlls/riched20/editor.h w/dlls/riched20/editor.h
+index 1ad8f4a..1184241 100644
+--- i/dlls/riched20/editor.h
++++ w/dlls/riched20/editor.h
+@@ -179,6 +179,7 @@ void ME_InsertTextFromCursor(ME_TextEditor *editor, int nCursor,
+                              const WCHAR *str, int len, ME_Style *style);
+ void ME_InsertEndRowFromCursor(ME_TextEditor *editor, int nCursor);
+ int ME_MoveCursorChars(ME_TextEditor *editor, ME_Cursor *cursor, int nRelOfs, BOOL final_eop);
++int cursor_char_len( ME_TextEditor *editor, const ME_Cursor *cursor, BOOL forward );
+ BOOL ME_ArrowKey(ME_TextEditor *ed, int nVKey, BOOL extend, BOOL ctrl);
+ 
+ int ME_GetCursorOfs(const ME_Cursor *cursor);
+diff --git i/dlls/riched20/run.c w/dlls/riched20/run.c
+index 8de2ba3..e877269 100644
+--- i/dlls/riched20/run.c
++++ w/dlls/riched20/run.c
+@@ -23,6 +23,8 @@
+ 
+ #include "editor.h"
+ 
++#include "wine/emoji_map.h"
++
+ WINE_DEFAULT_DEBUG_CHANNEL(richedit);
+ WINE_DECLARE_DEBUG_CHANNEL(richedit_check);
+ WINE_DECLARE_DEBUG_CHANNEL(richedit_lists);
+@@ -566,6 +568,17 @@ int ME_CharFromPointContext(ME_Context *c, int cx, ME_Run *run, BOOL closest, BO
+     if (cx >= (sz2.cx+sz3.cx)/2)
+       fit = fit + 1;
+   }
++  if (fit && fit < run->len && !mask_text && emoji_needed( str, run->len ))
++  {
++    /* not into the middle of an emoji */
++    WCHAR *mapped = malloc( run->len * sizeof(WCHAR) );
++    if (mapped)
++    {
++      emoji_map( str, run->len, mapped );
++      while (fit < run->len && mapped[fit] == EMOJI_FILLER) fit++;
++      free( mapped );
++    }
++  }
+ 
+   ME_DestroyString( mask_text );
+ 
+diff --git i/dlls/riched20/wrap.c w/dlls/riched20/wrap.c
+index a4d638a..14791e0 100644
+--- i/dlls/riched20/wrap.c
++++ w/dlls/riched20/wrap.c
+@@ -22,6 +22,8 @@
+ 
+ #include "editor.h"
+ 
++#include "wine/emoji_map.h"
++
+ WINE_DEFAULT_DEBUG_CHANNEL(richedit);
+ 
+ /*
+@@ -801,6 +803,7 @@ static HRESULT shape_para( ME_Context *c, ME_Paragraph *para )
+ {
+     ME_Run *run;
+     HRESULT hr;
++    int i;
+ 
+     for (run = para_first_run( para ); run; run = run_next( run ))
+     {
+@@ -810,6 +813,15 @@ static HRESULT shape_para( ME_Context *c, ME_Paragraph *para )
+             para->nFlags &= ~MEPF_COMPLEX;
+             return hr;
+         }
++        /* Shaped glyphs come from this one font. Plain text output takes missing
++         * characters from the linked fonts, so use that for the paragraph. */
++        if (run->nFlags & (MERF_ENDPARA | MERF_ENDCELL | MERF_TAB | MERF_GRAPHICS)) continue;
++        for (i = 0; i < run->num_glyphs; i++)
++        {
++            if (run->glyphs[i]) continue;
++            para->nFlags &= ~MEPF_COMPLEX;
++            return S_FALSE;
++        }
+     }
+     return hr;
+ }
+@@ -829,7 +841,7 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
+   para_num_init( c, para );
+ 
+   /* For now treating all non-password text as complex for better testing */
+-  if (!c->editor->password_char /* &&
++  if (!c->editor->password_char && !emoji_needed( para->text->szData, para->text->nLen ) /* &&
+       ScriptIsComplex( tp->member.para.text->szData, tp->member.para.text->nLen, SIC_COMPLEX ) == S_OK */)
+   {
+       if (SUCCEEDED( itemize_para( c, para ) ))
+diff --git i/include/Makefile.in w/include/Makefile.in
+index 4351581..235aaed 100644
+--- i/include/Makefile.in
++++ w/include/Makefile.in
+@@ -967,6 +967,8 @@ SOURCES = \
+ 	wine/debug.h \
+ 	wine/dplaysp.h \
+ 	wine/epm.idl \
++	wine/emoji_map.h \
++	wine/emoji_table.h \
+ 	wine/exception.h \
+ 	wine/fil_data.idl \
+ 	wine/gdi_driver.h \
+diff --git 1/include/wine/emoji_map.h 2/include/wine/emoji_map.h
+new file mode 100644
+index 0000000..28b0588
+--- /dev/null
++++ 2/include/wine/emoji_map.h
+@@ -0,0 +1,102 @@
++/*
++ * Length-preserving replacement of emoji by private-use characters.
++ *
++ * Text output handles one UTF-16 unit at a time, so a character outside the BMP
++ * is drawn as two missing glyphs. Replace each known sequence by one private-use
++ * character that the linked "KakaoTalk Emoji" font draws, then zero-width
++ * fillers, so that string lengths and caller-supplied advances stay valid.
++ */
++#ifndef __WINE_EMOJI_MAP_H
++#define __WINE_EMOJI_MAP_H
++
++#include "emoji_table.h"
++
++static int emoji_cmp( const WCHAR *key, UINT len, UINT idx )
++{
++    const WCHAR *seq = emoji_pool + emoji_table[idx].pos;
++    UINT i, seq_len = emoji_table[idx].len;
++
++    for (i = 0; i < len && i < seq_len; i++)
++        if (key[i] != seq[i]) return key[i] < seq[i] ? -1 : 1;
++    return len == seq_len ? 0 : len < seq_len ? -1 : 1;
++}
++
++static WCHAR emoji_find( const WCHAR *key, UINT len )
++{
++    int min = 0, max = ARRAY_SIZE(emoji_table) - 1;
++
++    while (min <= max)
++    {
++        int pos = (min + max) / 2, res = emoji_cmp( key, len, pos );
++        if (!res) return emoji_table[pos].ch;
++        if (res < 0) max = pos - 1;
++        else min = pos + 1;
++    }
++    return 0;
++}
++
++static BOOL emoji_needed( const WCHAR *str, UINT count )
++{
++    UINT i;
++
++    if (!str) return FALSE;
++    for (i = 0; i < count; i++)
++        if ((str[i] >= 0xd800 && str[i] <= 0xdfff) || str[i] == 0xfe0f || str[i] == 0x20e3) return TRUE;
++    return FALSE;
++}
++
++/* Cheap test that keeps long messages with one emoji in them fast: a sequence starts with a
++ * surrogate, or with a character followed by a keycap, a joiner or a skin tone. */
++static BOOL emoji_may_start( const WCHAR *str, UINT i, UINT count )
++{
++    if (str[i] >= 0xd800 && str[i] <= 0xdbff) return TRUE;
++    for (i++; i < count && str[i] == 0xfe0f; i++) {}
++    return i < count && (str[i] == 0x20e3 || str[i] == 0x200d || str[i] == 0xd83c);
++}
++
++/* dst must hold count characters */
++static void emoji_map( const WCHAR *str, UINT count, WCHAR *dst )
++{
++    WCHAR key[EMOJI_MAX_LEN];
++    UINT ends[EMOJI_MAX_LEN];
++    UINT i = 0, j, n;
++    BOOL after = FALSE;
++
++    while (i < count)
++    {
++        WCHAR ch = 0;
++
++        for (j = i, n = 0; j < count && n < EMOJI_MAX_LEN && emoji_may_start( str, i, count ); j++)
++        {
++            if (str[j] == 0xfe0f && n) continue;
++            key[n] = str[j];
++            ends[n++] = j + 1;
++        }
++        for (; n; n--) if ((ch = emoji_find( key, n ))) break;
++
++        if (ch)
++        {
++            dst[i] = ch;
++            for (j = i + 1; j < ends[n - 1]; j++) dst[j] = EMOJI_FILLER;
++            i = j;
++            after = TRUE;
++            continue;
++        }
++        if (str[i] == 0xfe0f || (after && str[i] == 0x200d)) dst[i] = EMOJI_FILLER;
++        else if (str[i] >= 0xdc00 && str[i] <= 0xdfff && (!i || str[i - 1] < 0xd800 || str[i - 1] > 0xdbff))
++            dst[i] = EMOJI_FILLER;  /* second half drawn or measured by itself */
++        else if (str[i] >= 0xd800 && str[i] <= 0xdbff && i + 1 == count)
++            dst[i] = EMOJI_HALF;    /* first half by itself: takes the whole width */
++        else if (str[i] >= 0xd800 && str[i] <= 0xdbff && str[i + 1] >= 0xdc00 && str[i + 1] <= 0xdfff)
++        {
++            /* unknown: one missing glyph instead of two; variation selectors and tags vanish */
++            dst[i] = str[i] == 0xdb40 ? EMOJI_FILLER : str[i];
++            dst[++i] = EMOJI_FILLER;
++        }
++        else dst[i] = str[i];
++        after = dst[i] == EMOJI_FILLER;
++        i++;
++    }
++}
++
++#endif

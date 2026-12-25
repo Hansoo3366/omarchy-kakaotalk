@@ -1,0 +1,12 @@
+NotoSans-Regular.ttf,Noto Sans
+NotoSansMath-Regular.ttf,Noto Sans Math
+NotoSansSymbols-Regular.ttf,Noto Sans Symbols
+NotoSansThai-Regular.ttf,Noto Sans Thai
+NotoSansKannada-Regular.ttf,Noto Sans Kannada
+NotoSansArabic-Regular.ttf,Noto Sans Arabic
+NotoSansHebrew-Regular.ttf,Noto Sans Hebrew
+NotoSansDevanagari-Regular.ttf,Noto Sans Devanagari
+NotoSansTamil-Regular.ttf,Noto Sans Tamil
+NotoSansGeorgian-Regular.ttf,Noto Sans Georgian
+NotoSansCanadianAboriginal-Regular.ttf,Noto Sans Canadian Aboriginal
+NotoSerifTibetan-Regular.ttf,Noto Serif Tibetan

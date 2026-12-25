@@ -112,6 +112,14 @@ find_wine_bin() {
 
 WINE_BIN="$(find_wine_bin "$RUNNER_NAME" || true)"
 
+# KakaoTalk opens its main window by itself when a message arrives; the Hyprland config
+# keeps it hidden unless it was asked for. Starting it here is asking (longer on a cold
+# start, where login comes first). Login autostart passes -bystartup and asks nothing.
+if [[ "${1:-}" != "-bystartup" && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+  if pgrep -u "$UID" -f 'KakaoTalk\.exe' >/dev/null; then ask=15; else ask=120; fi
+  hyprctl eval "if kakaotalk_show then kakaotalk_show($ask) end" >/dev/null 2>&1 || true
+fi
+
 # Start a single deduplicated event-driven PNG->BMP clipboard watcher (0% idle CPU)
 # so screenshots taken while already focused inside KakaoTalk paste with Ctrl+V.
 CLIP_BRIDGE=""
@@ -154,12 +162,26 @@ if [[ -n "$WINE_BIN" ]]; then
   export WINEPREFIX="$PREFIX_DIR"
   export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-winebth.sys=;winebus.sys=;winehid.sys=;wineusb.sys=;tabtip.exe=;winemenubuilder=}"
   export WINEDEBUG="${WINEDEBUG:--all}"
+  # Wine takes subpixel text rendering from fontconfig; this turns it on for KakaoTalk only.
+  if [[ -f "$STANDALONE_ROOT/fontconfig.conf" ]]; then
+    export FONTCONFIG_FILE="${FONTCONFIG_FILE:-$STANDALONE_ROOT/fontconfig.conf}"
+  fi
   export vblank_mode="${vblank_mode:-0}"
   export __GL_SYNC_TO_VBLANK="${__GL_SYNC_TO_VBLANK:-0}"
   export QSG_RENDER_LOOP="${QSG_RENDER_LOOP:-threaded}"
   export QSG_RHI_BACKEND="${QSG_RHI_BACKEND:-opengl}"
   export QT_OPENGL="${QT_OPENGL:-desktop}"
   export QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-rhi}"
+  # Links and folders open in the normal session, not with Wine's environment.
+  [[ -x "$STANDALONE_ROOT/bin/xdg-open" ]] && export PATH="$STANDALONE_ROOT/bin:$PATH"
+  if [[ -x "$SCRIPT_DIR/omarchy-kakaotalk-text-fix" ]]; then
+    "$SCRIPT_DIR/omarchy-kakaotalk-text-fix" "$WINE_BIN" "$PREFIX_DIR" || true
+  fi
+  # The maximize button needs this; the first call makes sure Wine finds the screen size.
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && -x "$SCRIPT_DIR/omarchy-kakaotalk-screen" ]]; then
+    timeout 5 "$SCRIPT_DIR/omarchy-kakaotalk-screen" --once || true
+    setsid -f "$SCRIPT_DIR/omarchy-kakaotalk-screen" </dev/null >/dev/null 2>&1 || true
+  fi
   exec "$WINE_BIN" "$EXE_PATH" "$@"
 fi
 

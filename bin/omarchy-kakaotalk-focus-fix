@@ -1,0 +1,74 @@
+#!/usr/bin/env -S python3 -I
+"""Give KakaoTalk the X11 keyboard focus back when it got lost.
+
+When Wine activates its hidden desktop window at the wrong moment, Hyprland keeps
+KakaoTalk as the active window while the X11 input focus is empty or on the root
+window (every time KakaoTalk is reopened after hiding): typing goes nowhere, and clicking does not help. Run by kakaotalk-local.lua just after a
+KakaoTalk window becomes active. It acts only in exactly that state.
+"""
+import ctypes as C
+import json
+import subprocess
+import sys
+import time
+
+W = C.c_ulong
+x = C.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = C.c_void_p
+x.XDefaultRootWindow.restype = x.XInternAtom.restype = W
+HANDLER = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)
+ignore = HANDLER(lambda *_: 0)  # a window may close between two calls
+x.XSetErrorHandler(ignore)
+raw = x.XOpenDisplay(None)
+if not raw:
+    sys.exit(0)
+d = C.c_void_p(raw)
+root = x.XDefaultRootWindow(d)
+
+
+def prop(window, name, length):
+    kind, fmt, n, left, data = W(), C.c_int(), W(), W(), C.c_void_p()
+    if x.XGetWindowProperty(d, W(window), W(x.XInternAtom(d, name, 0)), C.c_long(0), C.c_long(length), 0, W(0),
+                            C.byref(kind), C.byref(fmt), C.byref(n), C.byref(left), C.byref(data)) or not data.value:
+        return None
+    value = C.cast(data, C.POINTER(W))[0] if fmt.value == 32 else C.string_at(data, n.value)
+    x.XFree(data)
+    return value
+
+
+def set_active(window):
+    x.XChangeProperty(d, W(root), W(x.XInternAtom(d, b"_NET_ACTIVE_WINDOW", 0)), W(33), 32, 0, C.byref(W(window)), 1)
+    x.XSync(d, 0)
+
+
+def restore(window):
+    """Replay a full focus change. Wine follows _NET_ACTIVE_WINDOW, so setting only the
+    input focus leaves it thinking that its own desktop window is in front."""
+    x.XSetInputFocus(d, W(0), 0, W(0))
+    set_active(0)
+    time.sleep(0.05)
+    set_active(window)
+    x.XSetInputFocus(d, W(window), 1, W(0))
+    x.XSync(d, 0)
+
+
+def kakaotalk_in_front():
+    """_NET_ACTIVE_WINDOW can be left over after switching to a Wayland app: ask Hyprland."""
+    try:
+        out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=2).stdout
+        return json.loads(out).get("class") == "steam_proton"
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
+fixed = False
+for wait in (0, 0.3, 0.6):
+    time.sleep(wait)
+    focus, revert = W(), C.c_int()
+    x.XGetInputFocus(d, C.byref(focus), C.byref(revert))
+    active = prop(root, b"_NET_ACTIVE_WINDOW", 1)
+    if focus.value in (0, 1, root) and active and b"steam_proton" in (prop(active, b"WM_CLASS", 64) or b"") and kakaotalk_in_front():
+        restore(active)
+        fixed = True
+if fixed:
+    print("focus restored")

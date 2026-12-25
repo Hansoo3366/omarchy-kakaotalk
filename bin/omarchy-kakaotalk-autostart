@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Start KakaoTalk in the background at login. Started from ~/.config/hypr/autostart.lua.
+# Waits (at most ~30 s each) for the Korean input method and a network route: Wine
+# connects to the input method at start, and KakaoTalk logs in at start.
+launcher="${KAKAOTALK_LAUNCHER:-$HOME/.local/bin/omarchy-kakaotalk}"
+wait_for() { local i; for ((i = 0; i < 60; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
+
+pgrep -u "$UID" -f 'KakaoTalk\.exe' >/dev/null && exit 0
+wait_for busctl --user status org.fcitx.Fcitx5
+wait_for ip route get 1.1.1.1
+sleep 2
+pgrep -u "$UID" -f 'KakaoTalk\.exe' >/dev/null && exit 0
+# Started hidden, so no window opens to start the bar icon feed: start it here.
+setsid -f "$HOME/.local/bin/omarchy-kakaotalk-status" </dev/null >/dev/null 2>&1
+exec "$launcher" -bystartup

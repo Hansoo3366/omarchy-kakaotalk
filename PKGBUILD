@@ -27,6 +27,12 @@ depends=(
   'lib32-alsa-lib'
   'lib32-fontconfig'
   'lib32-libglvnd'
+  'lib32-libxi'
+  'lib32-libxinerama'
+  'lib32-libxfixes'
+  'lib32-libxcursor'
+  'lib32-libxrandr'
+  'lib32-libxcomposite'
 )
 optdepends=(
   'fcitx5-hangul: Korean Hangul input via Fcitx5 XIM'

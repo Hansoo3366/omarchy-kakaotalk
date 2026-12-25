@@ -1,0 +1,1 @@
+../../../extras/omarchy/kakaotalk-local.lua

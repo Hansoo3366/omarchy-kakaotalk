@@ -6,6 +6,27 @@ Arch Linux 계열(Omarchy, Vanilla Arch, CachyOS, EndeavourOS — Hyprland, Niri
 
 **설정 확인일: 2026-12-14** (초기 기록 2026-09-16).
 
+## 이 포크에서 달라진 점
+
+[minpeter/omarchy-kakaotalk](https://github.com/minpeter/omarchy-kakaotalk)의 포크입니다. 원작의 설치 방법과 구조를 그대로 쓰고, Omarchy에서 매일 쓰면서 걸린 문제를 고쳤습니다.
+
+| 문제 | 해결 | 파일 |
+| --- | --- | --- |
+| 이모지·희귀 문자가 ☒로 나옴 | Wine의 gdi32·gdiplus·riched20 패치와 흑백 이모지 글꼴 | [`tools/wine-text`](tools/wine-text/README.md), `bin/omarchy-kakaotalk-text-fix` |
+| 글자가 흐림 | 카카오톡에만 서브픽셀 렌더링 적용 | `tools/wine-text/fontconfig.conf` |
+| 사진 창을 최대화하면 전체화면이 되고 닫히지 않음 | 상단바를 뺀 화면 크기를 Wine에 알리고 최대화 요청을 대신 처리 | `bin/omarchy-kakaotalk-screen` |
+| 전체화면 창이 멈춤 | 빠져 있던 32비트 X11 라이브러리 추가 | `PKGBUILD` |
+| 프로필·사진·메뉴가 바로 닫힘, 마우스가 튐, 메시지가 오면 본창이 뜸 | Hyprland 창 규칙 | `extras/omarchy/kakaotalk-local.lua` |
+| 창은 떠 있는데 글자가 안 쳐짐 | X11 키보드 포커스 복구 | `bin/omarchy-kakaotalk-focus-fix` |
+| 안 읽은 메시지 수, 독 배지, 로그인 자동 시작 | 추가 기능 | [`extras/omarchy`](extras/omarchy/README.md) |
+
+**자동으로 설치되지 않습니다.** 아래 `install.sh`와 `PKGBUILD`는 원작의 구성만 설치하므로, 위 기능은 각 폴더의 설명을 보고 직접 넣어야 합니다.
+패치한 DLL은 들어 있지 않고 직접 빌드해야 합니다. Omarchy 4.6 한 대에서만 확인했고, 처음부터 새로 설치하는 과정은 시험하지 않았습니다.
+
+알려진 한계: 이모지는 흑백으로 나오고, 친구 검색 같은 작은 입력칸에서는 이모지가 깨질 수 있습니다.
+
+Wine 패치(`emoji.patch`)는 Wine과 같은 LGPL-2.1-or-later, `dock.patch`는 Omarchy의 라이선스(MIT)를 따릅니다. 나머지는 원작과 같은 [MIT](LICENSE)입니다.
+
 ## 빠른 설치
 
 ### 방법 A: Arch 공용 `PKGBUILD` (`makepkg -si`, Bottles/AUR 불필요 — 권장)
@@ -13,7 +34,7 @@ Arch Linux 계열(Omarchy, Vanilla Arch, CachyOS, EndeavourOS — Hyprland, Niri
 Vanilla Arch 등에서는 `/etc/pacman.conf`의 `[multilib]` 저장소가 활성화되어 있어야 32비트 라이브러리(`lib32-*`)가 설치된다. (Omarchy·CachyOS·EndeavourOS는 기본 활성화.)
 
 ```bash
-git clone https://github.com/minpeter/omarchy-kakaotalk.git
+git clone https://github.com/Hansoo3366/omarchy-kakaotalk.git
 cd omarchy-kakaotalk
 makepkg -si
 
