@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Packs the prebuilt files that install-all.sh downloads (a GitHub release asset).
+# usage: make-payload <folder with patched/ and ktcount.exe> <output.tar.xz>
+# The DLLs come from tools/wine-text/build.sh, ktcount.exe from tools/ktcount.c.
+set -euo pipefail
+from="${1:?folder}"; out="$(realpath -m "${2:?output}")"; repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp"/patched/{dll,fonts} "$tmp"/{bin,licenses}
+cp "$from"/patched/dll/{gdi32,gdiplus,riched20}.dll "$tmp/patched/dll/"
+cp "$from"/patched/fonts/*.ttf "$tmp/patched/fonts/"
+cp "$from/ktcount.exe" "$tmp/"
+cp "$repo"/tools/wine-text/fonts.reg "$repo"/tools/wine-text/stock.sha256 "$tmp/patched/"
+cp "$repo"/tools/wine-text/fontconfig.conf "$tmp/"
+cp "$repo"/tools/wine-text/xdg-open "$tmp/bin/"
+cp /usr/share/licenses/noto-fonts/LICENSE "$tmp/licenses/OFL-Noto-fonts.txt"
+cat >"$tmp/licenses/README.txt" <<'T'
+patched/dll/*.dll: Wine, LGPL-2.1-or-later. Source: ValveSoftware/wine at commit
+0509a0b64a4852741364c95bcdc67ae8f74ef11d with tools/wine-text/emoji.patch and
+tools/emoji/build.py of https://github.com/Hansoo3366/omarchy-kakaotalk (build: tools/wine-text/build.sh).
+patched/fonts/*.ttf: SIL Open Font License 1.1. KakaoTalkEmoji.ttf is built from Noto Emoji.
+Everything else: MIT, same repository.
+T
+find "$tmp" -type d -exec chmod 755 {} +; find "$tmp" -type f -exec chmod 644 {} +; chmod 755 "$tmp/bin/xdg-open" "$tmp/ktcount.exe"
+tar -C "$tmp" --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-25 -cJf "$out" .
+sha256sum "$out"

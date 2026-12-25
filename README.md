@@ -6,6 +6,21 @@ Arch Linux 계열(Omarchy, Vanilla Arch, CachyOS, EndeavourOS — Hyprland, Niri
 
 **설정 확인일: 2026-12-14** (초기 기록 2026-09-16).
 
+## Omarchy에서 한 번에 설치
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Hansoo3366/omarchy-kakaotalk/main/install-all.sh)
+```
+
+카카오톡(공식 서버에서 내려받음), Wine, 필요한 패키지, 아래 표의 수정과 추가 기능을 모두 설치합니다. 패키지를 설치할 때 비밀번호를 묻습니다.
+다시 실행하면 업데이트하며, 로그인과 대화는 그대로 둡니다. 원하지 않는 기능은 뺄 수 있습니다:
+
+- `--no-count`: 안 읽은 메시지 수를 읽지 않음 (카카오톡 프로세스에서 숫자만 읽는 비공식 방법입니다)
+- `--no-bar`, `--no-dock`: 상단바 아이콘, 독 배지를 넣지 않음
+- `--no-autostart`: 로그인할 때 자동으로 시작하지 않음
+
+패치한 Wine DLL과 글꼴은 미리 빌드한 [릴리스 파일](https://github.com/Hansoo3366/omarchy-kakaotalk/releases)을 받아 SHA-256으로 확인합니다. 직접 빌드하려면 [`tools/wine-text`](tools/wine-text/README.md)를 보세요.
+
 ## 이 포크에서 달라진 점
 
 [minpeter/omarchy-kakaotalk](https://github.com/minpeter/omarchy-kakaotalk)의 포크입니다. 원작의 설치 방법과 구조를 그대로 쓰고, Omarchy에서 매일 쓰면서 걸린 문제를 고쳤습니다.
@@ -20,8 +35,8 @@ Arch Linux 계열(Omarchy, Vanilla Arch, CachyOS, EndeavourOS — Hyprland, Niri
 | 창은 떠 있는데 글자가 안 쳐짐 | X11 키보드 포커스 복구 | `bin/omarchy-kakaotalk-focus-fix` |
 | 안 읽은 메시지 수, 독 배지, 로그인 자동 시작 | 추가 기능 | [`extras/omarchy`](extras/omarchy/README.md) |
 
-**자동으로 설치되지 않습니다.** 아래 `install.sh`와 `PKGBUILD`는 원작의 구성만 설치하므로, 위 기능은 각 폴더의 설명을 보고 직접 넣어야 합니다.
-패치한 DLL은 들어 있지 않고 직접 빌드해야 합니다. Omarchy 4.6 한 대에서만 확인했고, 처음부터 새로 설치하는 과정은 시험하지 않았습니다.
+`install-all.sh`가 위 기능을 모두 설치합니다. 아래 "빠른 설치"의 `install.sh`와 `PKGBUILD`는 원작의 구성만 설치합니다.
+Omarchy 4.6에서만 확인했습니다. 빈 홈 폴더에 새로 설치해 로그인 화면까지 확인했고, 다른 컴퓨터에서는 아직 시험하지 않았습니다.
 
 알려진 한계: 이모지는 흑백으로 나오고, 친구 검색 같은 작은 입력칸에서는 이모지가 깨질 수 있습니다.
 
