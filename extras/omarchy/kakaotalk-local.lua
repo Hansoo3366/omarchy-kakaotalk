@@ -97,6 +97,21 @@ hl.on("window.active", function(window)
 end)
 update_quiet_popups(hl.get_active_window())
 
+-- The same for chat windows: a new message makes KakaoTalk activate its chat window, which
+-- brought it to the front with the focus while typing elsewhere. Clicking a window, the
+-- dock and Alt+Tab do not go through this, and within KakaoTalk the rule is off.
+local quiet_chats = hl.window_rule({
+  match = { class = "^steam_proton$", title = "negative:^(|카카오톡|KakaoTalk)$", xwayland = true },
+  no_initial_focus = true,
+  focus_on_activate = false,
+  suppress_event = "activate activatefocus",
+})
+local function update_quiet_chats(window) quiet_chats:set_enabled(not is_wine(window)) end
+hl.on("window.active", function(window)
+  if window then update_quiet_chats(window) end
+end)
+update_quiet_chats(hl.get_active_window())
+
 -- Now and then KakaoTalk is the active window but X11 has no keyboard focus, so typing
 -- does nothing. Check once shortly after a KakaoTalk window becomes active.
 local focus_check_pending = false
@@ -162,8 +177,13 @@ function kakaotalk_show(seconds)
     hl.dispatch(hl.dsp.window.move({ workspace = tostring(workspace and workspace.id or 1), window = target, follow = false }))
   end
   hl.dispatch(hl.dsp.focus({ window = target }))
+  -- Focus alone leaves a floating window behind the others.
+  hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = target }))
   return true
 end
+
+local launch_wait_until = 0
+hl.on("window.open", function(window) if is_main(window) then launch_wait_until = 0 end end)
 
 -- Super+Shift+K: show KakaoTalk, or hide it when it is in front.
 function kakaotalk_toggle()
@@ -173,6 +193,12 @@ function kakaotalk_toggle()
     -- kakaotalk.lua turns this into Alt+F4, which hides KakaoTalk; it keeps running.
     hl.dispatch(hl.dsp.window.close({ window = "address:" .. main.address }))
   elseif not kakaotalk_show() then
+    -- Every start is one more KakaoTalk.exe; clicking again while it starts piled them up.
+    if os.time() < launch_wait_until then
+      hl.exec_cmd("notify-send -a KakaoTalk -t 3000 '카카오톡 켜는 중…'")
+      return
+    end
+    launch_wait_until = os.time() + 20
     hl.exec_cmd("uwsm-app -- " .. os.getenv("HOME") .. "/.local/bin/omarchy-kakaotalk")
   end
 end

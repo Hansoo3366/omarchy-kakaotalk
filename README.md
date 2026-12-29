@@ -15,7 +15,7 @@
 
 <sub>이 저장소는 <a href="https://github.com/minpeter/omarchy-kakaotalk"><strong>minpeter/omarchy-kakaotalk</strong></a>의 포크(Omarchy 실사용 기능 확장판)입니다.</sub>
 
-[원커맨드 설치](#install) · [주요 기능](#features) · [단축키·명령어](#usage) · [다른 환경 설치](#other-distros) · [기술 배경 및 복구](#details)
+[원커맨드 설치](#install) · [주요 기능](#features) · [단축키·명령어](#usage) · [다른 환경 설치](#other-distros) · [기술 배경 및 복구](#details) · [수정 내역](CHANGELOG.md)
 
 </div>
 
@@ -87,12 +87,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Hansoo3366/omarchy-kakaotalk
 - **자체 타이틀바 드래그 이동**: Hyprland 0.57에서 X11 `_NET_WM_MOVERESIZE`가 무시돼 타이틀바 드래그가 안 되던 문제를 상단 스트립 감지로 보완했고, 중복되는 Omarchy 플로팅 타이틀바(`hyprbars`)를 숨겨 닫기 버튼(`×`)이 하나만 보이도록 정리했습니다.
 - **마우스 커서 튐(Cursor Warp) 방지**: 카카오톡 창 간 포커스가 빠르게 바뀔 때 커서가 화면 좌상단 등으로 튀지 않도록 Wine 창 활성 중에만 `cursor.no_warps`를 켭니다.
 - **조용한 알림 & 원치 않는 본창 팝업 차단**: 다른 앱을 쓰는 도중 새 메시지가 와도 알림 창이 키보드 포커스를 뺏지 않으며, 숨겨둔 본창이 멋대로 화면에 튀어나오지 않도록 `special:kakaotalk-parked`에 조용히 대기시킵니다.
+- **채팅창 포커스 뺏김 방지**: 다른 앱에 입력하는 도중 새 메시지가 와도 열려 있던 채팅창이 맨 앞으로 튀어나오거나 키보드 포커스를 가져가지 않도록 합니다. 직접 클릭하거나 독·`Alt + Tab`으로 여는 동작은 막지 않습니다. (`extras/omarchy/kakaotalk-local.lua`)
 - **키보드 입력 무반응 자동 복구**: 창은 활성 상태인데 X11 키보드 포커스가 유실되어 글자가 쳐지지 않는 현상을 감지해 자동으로 복구합니다. (`bin/omarchy-kakaotalk-focus-fix`)
 
 ### 3. Omarchy 데스크톱 통합
 - **상단바 위젯 (`kakaotalk.bar`)**: 실행 상태와 실시간 안 읽은 메시지 수를 표시하며, 클릭 한 번으로 카카오톡을 열거나 숨길 수 있습니다.
 - **독 안 읽은 배지 (`kakaotalk.dock`)**: Omarchy 기본 독의 카카오톡 아이콘에 안 읽은 메시지 수 배지를 표시합니다. `post-update` 훅(`extras/omarchy/dock-post-update`)이 함께 설치되어 `omarchy update` 이후에도 안전하게 유지하거나 필요 시 기본 독으로 자동 복구합니다.
-- **글로벌 토글 (`Super + Shift + K`)**: 어느 워크스페이스에서든 카카오톡을 즉시 불러오거나 다시 숨길 수 있습니다.
+- **글로벌 토글 (`Super + Shift + K`)**: 어느 워크스페이스에서든 카카오톡을 다른 창 맨 앞으로 불러오거나 다시 숨길 수 있습니다. 켜지는 동안 여러 번 눌러도 `KakaoTalk.exe`가 중복 실행되지 않도록 최대 20초 동안 추가 실행을 막고 "켜는 중" 알림을 보여 줍니다.
 - **로그인 시 백그라운드 자동 시작 (`omarchy-kakaotalk-autostart`)**: Fcitx5와 네트워크가 준비될 때까지 기다린 뒤 창을 띄우지 않고 백그라운드로 조용히 실행합니다.
 - **링크·폴더 호스트 연결 (`tools/wine-text/xdg-open`)**: 카카오톡 안에서 링크나 수신 폴더를 열 때 Wine 환경 변수가 섞이지 않은 깨끗한 호스트 브라우저·파일 탐색기로 엽니다.
 
@@ -113,6 +114,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Hansoo3366/omarchy-kakaotalk
 | 사진 창 최대화 시 전체화면 고정·닫기 불가 | 상단바 제외 작업 영역 통지 + 최대화/복원 직접 처리 | [`bin/omarchy-kakaotalk-screen`](bin/omarchy-kakaotalk-screen) |
 | 전체화면 전환 시 창 멈춤 | 누락된 32비트 X11 라이브러리 추가 | [`PKGBUILD`](PKGBUILD), [`install-all.sh`](install-all.sh) |
 | 프로필·사진·메뉴 즉시 닫힘, 커서 튐, 타이틀바 드래그 불가, 본창 무단 팝업 | Omarchy Hyprland 동적 창·포커스·드래그 규칙 | [`extras/omarchy/kakaotalk-local.lua`](extras/omarchy/kakaotalk-local.lua) |
+| 새 메시지가 오면 채팅창이 앞으로 나와 입력을 뺏음 | 다른 앱 사용 중 채팅창의 활성화 요청 무시 | [`extras/omarchy/kakaotalk-local.lua`](extras/omarchy/kakaotalk-local.lua) |
+| 불러온 창이 다른 창 뒤에 남음, 켜는 중 반복 클릭 시 중복 실행 | 맨 앞으로 올리기 + 20초 실행 대기 | [`extras/omarchy/kakaotalk-local.lua`](extras/omarchy/kakaotalk-local.lua) |
 | 창이 켜져 있는데 글자가 안 쳐짐 | X11 입력 포커스 자동 감지 및 복구 | [`bin/omarchy-kakaotalk-focus-fix`](bin/omarchy-kakaotalk-focus-fix) |
 | 안 읽은 수, 상단바 아이콘, 독 배지, 자동 시작 | Omarchy 셸 플러그인·훅·자동 시작 스크립트 | [`extras/omarchy`](extras/omarchy/README.md), [`tools/ktcount.c`](tools/ktcount.c) |
 
@@ -274,6 +277,7 @@ omarchy-kakaotalk/
 ├── install.sh              # 컴포지터(Omarchy/Hyprland/Niri) + Fcitx5 + 기본 런처 설치
 ├── setup-bottle.sh         # 스탠드얼론 Soda 11 / Bottles 프리픽스 구성·최적화·업데이트
 ├── doctor.sh               # 종합 상태 진단 도구
+├── CHANGELOG.md            # 수정 내역
 ├── PKGBUILD                # Arch Linux 패키지 빌드 스크립트
 ├── bin/
 │   ├── omarchy-kakaotalk             # 메인 런처 (XWayland, 환경 정리, 서브픽셀 폰트)
@@ -285,7 +289,7 @@ omarchy-kakaotalk/
 │   ├── omarchy-kakaotalk-autostart   # Fcitx5·네트워크 대기 후 백그라운드 자동 시작
 │   └── omarchy-kakaotalk-quit        # 카카오톡 및 Wine 프로세스 완전 종료
 ├── extras/omarchy/
-│   ├── kakaotalk-local.lua           # 팝업 보호, 커서 튐 방지, 타이틀바 드래그, Super+Shift+K
+│   ├── kakaotalk-local.lua           # 팝업 보호, 포커스 뺏김·커서 튐 방지, 타이틀바 드래그, Super+Shift+K
 │   ├── kakaotalk.bar/                # Omarchy 상단바 QML 위젯
 │   ├── dock.patch & dock-post-update # Omarchy 독 배지 패치 및 업데이트 유지 훅
 │   └── README.md                     # Omarchy 추가 기능 수동 설치 가이드
@@ -430,7 +434,7 @@ printf '전체 백업 완료: %s\n' "$backup_dir"
 - **Wine 실행 환경**: XWayland 강제(`WAYLAND_DISPLAY` 해제), `XMODIFIERS=@im=fcitx`, `vblank_mode=0`, `QSG_RENDER_LOOP=threaded`, `QSG_RHI_BACKEND=opengl`, `QT_OPENGL=desktop`, `QT_QUICK_BACKEND=rhi`
 - **비활성화 드라이버·데몬**: `winebth.sys=;winebus.sys=;winehid.sys=;wineusb.sys=;tabtip.exe=;winemenubuilder=` (네트워크 자동 재연결용 `nsiproxy`, `ndis`, `netprofm`은 유지)
 - **실행 파일 탐색 경로**: `drive_c/users/<USER|steamuser>/AppData/Local/Programs/Kakao/KakaoTalk/bin/KakaoTalkUI.exe` 및 `Program Files (x86)/Kakao/KakaoTalk/KakaoTalk.exe`
-- **상세 확인일**: 초기 기록 2026-09-16 / 원작 최종 확인 2026-12-14 / 이 포크 기능 통합 2026-12-25
+- **상세 확인일**: 초기 기록 2026-09-16 / 원작 최종 확인 2026-12-14 / 이 포크 기능 통합 2026-12-25 (이후 변경은 [수정 내역](CHANGELOG.md) 참고)
 
 </details>
 
