@@ -172,7 +172,7 @@ end
 -- after it was maximized) even while they are below it in the stacking order: after the
 -- dock or Alt+Tab brought them up, or after a click on the maximized window. They were
 -- in plain sight, but every click went to the maximized window. Raise them for real.
--- This goes for any app. Nothing is reordered when they are above already.
+-- Only KakaoTalk's own windows are touched. Nothing is reordered when they are above already.
 local function raise_over_maximized()
   local active = hl.get_active_window()
   if not active or not active.workspace then return end
@@ -183,7 +183,7 @@ local function raise_over_maximized()
   local raise = {}
   for i = 1, top - 1 do
     local w = windows[i]
-    if w.floating and w.allowed_over_fullscreen and (w.fullscreen or 0) == 0 then table.insert(raise, w.address) end
+    if is_wine(w) and w.floating and w.allowed_over_fullscreen and (w.fullscreen or 0) == 0 then table.insert(raise, w.address) end
   end
   -- Those already above go last, so that they stay above the raised ones.
   if #raise == 0 then return end
@@ -199,7 +199,7 @@ local function raise_over_maximized()
 end
 hl.on("window.active", function(window)
   -- A maximized window may be getting the focus from a press on its title bar: see below.
-  if window and window.fullscreen ~= 1 then hl.timer(raise_over_maximized, { timeout = 1, type = "oneshot" }) end
+  if is_wine(window) and window.fullscreen ~= 1 then hl.timer(raise_over_maximized, { timeout = 1, type = "oneshot" }) end
 end)
 
 -- Hyprland keeps floating windows above a maximized one even when that one is clicked.
@@ -235,7 +235,7 @@ hl.timer(function()
   if not pointer_inside(active) then return end
   for _, w in ipairs(hl.get_workspace_windows(tostring(active.workspace.id))) do
     if w.address == active.address then return end
-    if w.floating and w.allowed_over_fullscreen then
+    if is_wine(w) and w.floating and w.allowed_over_fullscreen then
       lower_behind_maximized()
       raise_over_maximized()
       return
