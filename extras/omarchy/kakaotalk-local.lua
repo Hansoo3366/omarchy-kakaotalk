@@ -168,16 +168,55 @@ hl.dsp.window.fullscreen = function(opts)
   return kakaotalk_default_fullscreen(opts)
 end
 
+-- Hyprland draws some floating windows above a maximized one (those opened or focused
+-- after it was maximized) even while they are below it in the stacking order: after the
+-- dock or Alt+Tab brought them up, or after a click on the maximized window. They were
+-- in plain sight, but every click went to the maximized window. Raise them for real.
+-- This goes for any app. Nothing is reordered when they are above already.
+local function raise_over_maximized()
+  local active = hl.get_active_window()
+  if not active or not active.workspace then return end
+  local windows, top = hl.get_workspace_windows(tostring(active.workspace.id)), 0
+  for i, w in ipairs(windows) do
+    if w.fullscreen == 1 then top = i end
+  end
+  local raise = {}
+  for i = 1, top - 1 do
+    local w = windows[i]
+    if w.floating and w.allowed_over_fullscreen and (w.fullscreen or 0) == 0 then table.insert(raise, w.address) end
+  end
+  -- Those already above go last, so that they stay above the raised ones.
+  if #raise == 0 then return end
+  for i = top + 1, #windows do
+    if windows[i].floating then table.insert(raise, windows[i].address) end
+  end
+  for _, address in ipairs(raise) do
+    if address ~= active.address then hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. address })) end
+  end
+  if active.floating and active.fullscreen ~= 1 then
+    hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. active.address }))
+  end
+end
+hl.on("window.active", function(window)
+  -- A maximized window may be getting the focus from a press on its title bar: see below.
+  if window and window.fullscreen ~= 1 then hl.timer(raise_over_maximized, { timeout = 1, type = "oneshot" }) end
+end)
+
 -- Hyprland keeps floating windows above a maximized one even when that one is clicked.
 -- As on Windows, a click on a maximized window puts KakaoTalk's windows behind it. On
 -- click only: with focus-follows-mouse, just moving the mouse off a chat would hide it.
 -- Untitled windows stay: a new-message notification must not vanish at the next click.
+local function pointer_inside(window)
+  local p = hl.get_cursor_pos()
+  if not p then return false end
+  local x, y = p.x - window.at.x, p.y - window.at.y
+  return x >= 0 and y >= 0 and x < window.size.x and y < window.size.y
+end
 local function lower_behind_maximized()
-  local active, p = hl.get_active_window(), hl.get_cursor_pos()
-  if not active or not p or active.fullscreen ~= 1 or is_wine(active) or not active.workspace then return end
+  local active = hl.get_active_window()
+  if not active or active.fullscreen ~= 1 or is_wine(active) or not active.workspace then return end
   -- A click on the bar is not a click on the window.
-  local x, y = p.x - active.at.x, p.y - active.at.y
-  if x < 0 or y < 0 or x >= active.size.x or y >= active.size.y then return end
+  if not pointer_inside(active) then return end
   -- Topmost first, so that they keep their order among themselves.
   local windows = hl.get_workspace_windows(tostring(active.workspace.id))
   for i = #windows, 1, -1 do
@@ -187,9 +226,31 @@ local function lower_behind_maximized()
     end
   end
 end
+-- Title bars swallow the click, so the bind below never sees one there. The click does
+-- put the maximized window over the ones drawn above it, which is how to tell. Wait for
+-- the pointer to leave the title bar: restacking during the press starts a window drag.
+hl.timer(function()
+  local workspace, active = hl.get_active_workspace(), hl.get_active_window()
+  if not workspace or not workspace.has_fullscreen or not active or active.fullscreen ~= 1 or not active.workspace then return end
+  if not pointer_inside(active) then return end
+  for _, w in ipairs(hl.get_workspace_windows(tostring(active.workspace.id))) do
+    if w.address == active.address then return end
+    if w.floating and w.allowed_over_fullscreen then
+      lower_behind_maximized()
+      raise_over_maximized()
+      return
+    end
+  end
+end, { timeout = 50, type = "repeat" })
+
 hl.bind("mouse:272", function()
   -- The click moves the focus after this.
-  hl.timer(lower_behind_maximized, { timeout = 30, type = "oneshot" })
+  hl.timer(function()
+    local active = hl.get_active_window()
+    if not active or not pointer_inside(active) then return end
+    lower_behind_maximized()
+    raise_over_maximized()
+  end, { timeout = 30, type = "oneshot" })
   return { ok = true, pass_event = true }
 end, { description = "Put KakaoTalk behind a clicked maximized window" })
 
