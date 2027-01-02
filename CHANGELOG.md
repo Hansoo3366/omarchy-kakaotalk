@@ -2,6 +2,15 @@
 
 이 포크([Hansoo3366/omarchy-kakaotalk](https://github.com/Hansoo3366/omarchy-kakaotalk))에서 바뀐 내용입니다. 이미 설치했다면 `install-all.sh`를 다시 실행해 업데이트할 수 있습니다.
 
+## 2027-01-02
+
+모두 `extras/omarchy/kakaotalk-local.lua`의 변경입니다.
+
+### 수정
+- 플로팅 워크스페이스에서 카카오톡 채팅방·메뉴·알림이 열릴 때마다 최대화해 둔 크롬 등 다른 앱의 창이 작아지던 문제를 고쳤습니다. 이제 최대화된 창 위에 카카오톡 창이 뜹니다.
+- 최대화된 창을 클릭하면 그 위에 떠 있던 카카오톡 창이 윈도우처럼 뒤로 갑니다. 독, `Alt + Tab`, `Super + Shift + K`로 다시 앞으로 불러올 수 있습니다. 새 메시지 알림은 클릭해도 가려지지 않습니다.
+- 채팅방이 잠깐 타일 창으로 열렸다가 플로팅으로 바뀌던 문제를 고쳤습니다.
+
 ## 2026-12-29
 
 모두 `extras/omarchy/kakaotalk-local.lua`의 변경입니다.

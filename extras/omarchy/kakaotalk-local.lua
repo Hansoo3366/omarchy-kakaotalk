@@ -72,16 +72,34 @@ update_follow_mouse()
 -- KakaoTalk's windows have fixed, phone-like sizes: float them like on Windows
 -- instead of stretching the friend list or a photo over half the screen.
 o.window({ class = "^steam_proton$", title = "^(카카오톡|KakaoTalk)$" }, { float = true })
-hl.on("window.open_early", function(window)
-  if is_wine(window) then
-    local f = io.open("/proc/" .. tostring(window.pid) .. "/cmdline", "r")
-    local cmd = f and f:read("*a") or ""
-    if f then f:close() end
-    if cmd:find("KakaoTalk%.exe") then
-      hl.dispatch(hl.dsp.window.float({ action = "on", window = "address:" .. window.address }))
-    end
+local function is_kakaotalk(window)
+  if not is_wine(window) then return false end
+  local f = io.open("/proc/" .. tostring(window.pid) .. "/cmdline", "r")
+  local cmd = f and f:read("*a") or ""
+  if f then f:close() end
+  return cmd:find("KakaoTalk%.exe") ~= nil
+end
+
+-- Chats must float from the start: one that opened tiled for a moment took over the
+-- place of a maximized window. Games share the class, and a rule cannot tell them apart,
+-- so it is on while KakaoTalk has the focus and shortly after (a clicked notification
+-- closes before its chat opens).
+local float_chats = hl.window_rule({ match = { class = "^steam_proton$", xwayland = true }, float = true })
+local float_chats_wanted = false
+local function update_float_chats(window)
+  float_chats_wanted = is_kakaotalk(window)
+  if float_chats_wanted then
+    float_chats:set_enabled(true)
+  else
+    hl.timer(function()
+      if not float_chats_wanted then float_chats:set_enabled(false) end
+    end, { timeout = 3000, type = "oneshot" })
   end
+end
+hl.on("window.active", function(window)
+  if window then update_float_chats(window) end
 end)
+update_float_chats(hl.get_active_window())
 
 -- A new-message notification is an untitled KakaoTalk window. While another app is
 -- in use it must not take the keyboard, or typing lands in the notification.
@@ -125,6 +143,55 @@ hl.on("window.active", function(window)
     end
   end, { timeout = 120, type = "oneshot" })
 end)
+
+-- On a floating workspace Omarchy takes a maximized window back to its own size as soon
+-- as any other window opens there. KakaoTalk opens one for every chat, menu, tooltip and
+-- notification, so the browser shrank each time. Skip that while one of them (or the
+-- Hangul input popup) opens: they float above the maximized window.
+-- Omarchy does it on window.open, which follows window.open_early at once.
+local opening = false
+hl.on("window.open_early", function(window)
+  if not is_wine(window) and not (window.xwayland and window.class == "fcitx") then
+    opening = false
+    return
+  end
+  opening = true
+  hl.timer(function() opening = false end, { timeout = 1, type = "oneshot" })
+end)
+
+-- Reached through a global, so that a config reload does not wrap the wrapper.
+kakaotalk_default_fullscreen = kakaotalk_default_fullscreen or hl.dsp.window.fullscreen
+hl.dsp.window.fullscreen = function(opts)
+  if opening and type(opts) == "table" and opts.mode == "maximized" and opts.action == "unset" then
+    return hl.dsp.no_op()
+  end
+  return kakaotalk_default_fullscreen(opts)
+end
+
+-- Hyprland keeps floating windows above a maximized one even when that one is clicked.
+-- As on Windows, a click on a maximized window puts KakaoTalk's windows behind it. On
+-- click only: with focus-follows-mouse, just moving the mouse off a chat would hide it.
+-- Untitled windows stay: a new-message notification must not vanish at the next click.
+local function lower_behind_maximized()
+  local active, p = hl.get_active_window(), hl.get_cursor_pos()
+  if not active or not p or active.fullscreen ~= 1 or is_wine(active) or not active.workspace then return end
+  -- A click on the bar is not a click on the window.
+  local x, y = p.x - active.at.x, p.y - active.at.y
+  if x < 0 or y < 0 or x >= active.size.x or y >= active.size.y then return end
+  -- Topmost first, so that they keep their order among themselves.
+  local windows = hl.get_workspace_windows(tostring(active.workspace.id))
+  for i = #windows, 1, -1 do
+    local w = windows[i]
+    if is_wine(w) and w.floating and not w.pinned and w.allowed_over_fullscreen and (w.title or "") ~= "" then
+      hl.dispatch(hl.dsp.window.alter_zorder({ mode = "bottom", window = "address:" .. w.address }))
+    end
+  end
+end
+hl.bind("mouse:272", function()
+  -- The click moves the focus after this.
+  hl.timer(lower_behind_maximized, { timeout = 30, type = "oneshot" })
+  return { ok = true, pass_event = true }
+end, { description = "Put KakaoTalk behind a clicked maximized window" })
 
 -- KakaoTalk draws its own title bar and close button; skip Omarchy's floating
 -- title bar so there is only one "x".

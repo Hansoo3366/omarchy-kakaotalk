@@ -87,6 +87,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Hansoo3366/omarchy-kakaotalk
 - **자체 타이틀바 드래그 이동**: Hyprland 0.57에서 X11 `_NET_WM_MOVERESIZE`가 무시돼 타이틀바 드래그가 안 되던 문제를 상단 스트립 감지로 보완했고, 중복되는 Omarchy 플로팅 타이틀바(`hyprbars`)를 숨겨 닫기 버튼(`×`)이 하나만 보이도록 정리했습니다.
 - **마우스 커서 튐(Cursor Warp) 방지**: 카카오톡 창 간 포커스가 빠르게 바뀔 때 커서가 화면 좌상단 등으로 튀지 않도록 Wine 창 활성 중에만 `cursor.no_warps`를 켭니다.
 - **조용한 알림 & 원치 않는 본창 팝업 차단**: 다른 앱을 쓰는 도중 새 메시지가 와도 알림 창이 키보드 포커스를 뺏지 않으며, 숨겨둔 본창이 멋대로 화면에 튀어나오지 않도록 `special:kakaotalk-parked`에 조용히 대기시킵니다.
+- **다른 앱의 최대화 유지**: 크롬 등을 최대화해 둔 채 채팅방이나 메뉴를 열어도 그 창이 작아지지 않고 카카오톡이 위에 뜹니다. 최대화된 창을 클릭하면 카카오톡은 뒤로 갑니다. (`extras/omarchy/kakaotalk-local.lua`)
 - **채팅창 포커스 뺏김 방지**: 다른 앱에 입력하는 도중 새 메시지가 와도 열려 있던 채팅창이 맨 앞으로 튀어나오거나 키보드 포커스를 가져가지 않도록 합니다. 직접 클릭하거나 독·`Alt + Tab`으로 여는 동작은 막지 않습니다. (`extras/omarchy/kakaotalk-local.lua`)
 - **키보드 입력 무반응 자동 복구**: 창은 활성 상태인데 X11 키보드 포커스가 유실되어 글자가 쳐지지 않는 현상을 감지해 자동으로 복구합니다. (`bin/omarchy-kakaotalk-focus-fix`)
 
